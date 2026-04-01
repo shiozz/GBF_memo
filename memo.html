@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MEMO</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; }
+    body { background: #0f1117; }
+    ::-webkit-scrollbar { width: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 3px; }
+    input[type="range"] { -webkit-appearance: none; height: 6px; background: transparent; border-radius: 3px; outline: none; }
+    input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #fff; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,0.4); border: 2px solid rgba(0,0,0,0.15); }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useCallback, useRef } = React;
+
+    const FONTS = [
+      "Georgia", "Garamond", "Palatino",
+      "Courier New", "Monaco", "Consolas",
+      "Trebuchet MS", "Verdana", "Tahoma",
+      "Helvetica Neue", "Gill Sans",
+    ];
+
+    const DEFAULT_PRESETS = [
+      { name: "赤", h: 0, s: 70, b: 85 },
+      { name: "朱", h: 15, s: 75, b: 90 },
+      { name: "橙", h: 30, s: 70, b: 90 },
+      { name: "金", h: 45, s: 65, b: 90 },
+      { name: "黄", h: 55, s: 70, b: 92 },
+      { name: "黄緑", h: 80, s: 55, b: 78 },
+      { name: "緑", h: 130, s: 60, b: 72 },
+      { name: "青緑", h: 170, s: 55, b: 75 },
+      { name: "水", h: 195, s: 60, b: 82 },
+      { name: "青", h: 220, s: 65, b: 80 },
+      { name: "紺", h: 235, s: 55, b: 65 },
+      { name: "紫", h: 270, s: 60, b: 80 },
+      { name: "菫", h: 290, s: 55, b: 78 },
+      { name: "桃", h: 330, s: 55, b: 85 },
+      { name: "桜", h: 345, s: 40, b: 90 },
+      { name: "白", h: 0, s: 0, b: 95 },
+    ];
+
+    const PRESETS_KEY = "hmemo-presets";
+    const KEY = "hmemo-v3";
+
+    const loadPresets = () => {
+      try { const s = localStorage.getItem(PRESETS_KEY); if (s) return JSON.parse(s); } catch(e) {}
+      return DEFAULT_PRESETS;
+    };
+    const savePresets = (p) => { try { localStorage.setItem(PRESETS_KEY, JSON.stringify(p)); } catch(e) {} };
+
+    const genId = () => Math.random().toString(36).substr(2, 9) + Date.now().toString(36);
+    const hsbToHsl = (h, s, b) => {
+      const s2 = s / 100, b2 = b / 100;
+      const l = b2 * (1 - s2 / 2);
+      const sl = l === 0 || l === 1 ? 0 : (b2 - l) / Math.min(l, 1 - l);
+      return `hsl(${h}, ${Math.round(sl * 100)}%, ${Math.round(l * 100)}%)`;
+    };
+
+    const PRIORITY_NAME = "優先";
+
+    const makeDefaults = () => {
+      const ids = [genId(), genId(), genId(), genId()];
+      const defs = [
+        { name: "優先", h: 0, s: 70, b: 85 },
+        { name: "十賢者", h: 270, s: 60, b: 80 },
+        { name: "十天衆", h: 45, s: 65, b: 90 },
+        { name: "その他", h: 200, s: 50, b: 75 },
+      ];
+      const nodes = { root: { id: "root", name: "ホーム", color: { h: 220, s: 15, b: 20 }, font: "Georgia", size: 16, memo: "", children: ids, parentId: null } };
+      defs.forEach((d, i) => { nodes[ids[i]] = { id: ids[i], name: d.name, color: { h: d.h, s: d.s, b: d.b }, font: "Georgia", size: 16, memo: "", children: [], parentId: "root" }; });
+      return nodes;
+    };
+
+    const loadNodes = () => {
+      try { const s = localStorage.getItem(KEY); if (s) { const p = JSON.parse(s); if (p && p.root) return p; } } catch(e) {}
+      return makeDefaults();
+    };
+
+    const labelSt = { display: "block", fontSize: 11, color: "#6a6560", marginBottom: 6, fontFamily: "Consolas, monospace", letterSpacing: 0.5 };
+    const inputSt = { width: "100%", padding: "10px 12px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "#e0ddd5", fontSize: 14, fontFamily: "inherit", outline: "none", marginBottom: 14, boxSizing: "border-box" };
+
+    function ColorPicker({ color, onChange }) {
+      const [mode, setMode] = useState("preset");
+      const [presets, setPresets] = useState(loadPresets);
+      const [editingIdx, setEditingIdx] = useState(null);
+      const [newName, setNewName] = useState("");
+      const { h, s, b } = color;
+      const currentCol = hsbToHsl(h, s, b);
+      const hueGrad = Array.from({ length: 13 }, (_, i) => hsbToHsl(i * 30, s, b)).join(", ");
+      const satGrad = `${hsbToHsl(h, 0, b)}, ${hsbToHsl(h, 100, b)}`;
+      const briGrad = `${hsbToHsl(h, s, 10)}, ${hsbToHsl(h, s, 100)}`;
+
+      const addPreset = () => {
+        const name = newName.trim() || `色${presets.length + 1}`;
+        const next = [...presets, { name, h, s, b }];
+        setPresets(next); savePresets(next); setNewName("");
+      };
+      const deletePreset = (i) => {
+        const next = presets.filter((_, idx) => idx !== i);
+        setPresets(next); savePresets(next);
+        if (editingIdx === i) setEditingIdx(null);
+      };
+      const renamePreset = (i) => {
+        const next = presets.map((p, idx) => idx === i ? { ...p, name: newName.trim() || p.name } : p);
+        setPresets(next); savePresets(next); setEditingIdx(null); setNewName("");
+      };
+
+      return (
+        <div style={{ marginBottom: 14 }}>
+          <div style={{ display: "flex", marginBottom: 10, borderRadius: 6, overflow: "hidden", border: "1px solid rgba(255,255,255,0.08)" }}>
+            {[["preset", "プリセット"], ["custom", "カスタム"]].map(([key, label]) => (
+              <button key={key} onClick={() => setMode(key)} style={{ flex: 1, padding: "6px 0", fontSize: 11, border: "none", cursor: "pointer", fontFamily: "inherit", background: mode === key ? "rgba(255,255,255,0.08)" : "transparent", color: mode === key ? "#e0ddd5" : "#5a5550" }}>{label}</button>
+            ))}
+          </div>
+
+          {mode === "preset" ? (
+            <div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 6, marginBottom: 10 }}>
+                {presets.map((p, i) => {
+                  const pc = hsbToHsl(p.h, p.s, p.b);
+                  const isActive = p.h === h && p.s === s && p.b === b;
+                  return (
+                    <div key={i} style={{ position: "relative" }}>
+                      <button onClick={() => onChange({ h: p.h, s: p.s, b: p.b })} title={p.name} style={{ width: "100%", aspectRatio: "1", borderRadius: 6, border: "none", background: pc, cursor: "pointer", outline: isActive ? "2px solid #fff" : "2px solid transparent", outlineOffset: 1, transition: "all 0.15s" }} />
+                      <div style={{ fontSize: 9, color: "#6a6560", textAlign: "center", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</div>
+                      <button onClick={() => { setEditingIdx(i); setNewName(p.name); }} style={{ position: "absolute", top: 0, right: 0, width: 14, height: 14, background: "rgba(0,0,0,0.6)", border: "none", borderRadius: "0 4px 0 4px", color: "#aaa", fontSize: 8, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>✎</button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {editingIdx !== null && presets[editingIdx] && (
+                <div style={{ background: "rgba(255,255,255,0.05)", borderRadius: 8, padding: 10, marginBottom: 10 }}>
+                  <div style={{ fontSize: 11, color: "#6a6560", marginBottom: 6 }}>「{presets[editingIdx].name}」を編集</div>
+                  <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="新しい名前" style={{ ...inputSt, marginBottom: 8, fontSize: 12, padding: "6px 10px" }} />
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button onClick={() => renamePreset(editingIdx)} style={{ flex: 1, padding: "5px 0", background: "rgba(255,255,255,0.08)", border: "none", borderRadius: 6, color: "#e0ddd5", fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>名前変更</button>
+                    <button onClick={() => deletePreset(editingIdx)} style={{ flex: 1, padding: "5px 0", background: "rgba(180,60,60,0.2)", border: "none", borderRadius: 6, color: "#f09090", fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>削除</button>
+                    <button onClick={() => { setEditingIdx(null); setNewName(""); }} style={{ padding: "5px 10px", background: "none", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 6, color: "#6a6560", fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>閉じる</button>
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                <div style={{ width: 24, height: 24, borderRadius: 4, background: currentCol, flexShrink: 0, border: "1px solid rgba(255,255,255,0.1)" }} />
+                <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="名前をつけて保存" style={{ ...inputSt, marginBottom: 0, flex: 1, fontSize: 12, padding: "6px 10px" }} />
+                <button onClick={addPreset} style={{ padding: "6px 10px", background: "rgba(255,255,255,0.08)", border: "none", borderRadius: 6, color: "#e0ddd5", fontSize: 11, cursor: "pointer", fontFamily: "inherit", flexShrink: 0 }}>追加</button>
+              </div>
+            </div>
+          ) : (
+            <div>
+              <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 12 }}>
+                <div style={{ width: 44, height: 44, borderRadius: 8, background: currentCol, border: "1px solid rgba(255,255,255,0.1)", boxShadow: `0 2px 12px ${currentCol}44` }} />
+                <div style={{ fontSize: 11, color: "#6a6560", lineHeight: 1.6 }}>H: {h}° &nbsp; S: {s}% &nbsp; B: {b}%</div>
+              </div>
+              {[
+                { k: "h", label: "色相（Hue）", max: 360, grad: hueGrad },
+                { k: "s", label: "鮮やかさ（Saturation）", max: 100, grad: satGrad },
+                { k: "b", label: "明るさ（Brightness）", max: 100, grad: briGrad },
+              ].map(({ k, label, max, grad }) => (
+                <div key={k} style={{ marginBottom: 10 }}>
+                  <div style={{ fontSize: 10, color: "#6a6560", marginBottom: 4 }}>{label}</div>
+                  <div style={{ position: "relative", height: 22 }}>
+                    <div style={{ position: "absolute", inset: 0, borderRadius: 4, background: `linear-gradient(to right, ${grad})`, opacity: 0.85 }} />
+                    <input type="range" min={k === "b" ? 5 : 0} max={max} value={color[k]} onChange={e => onChange({ ...color, [k]: +e.target.value })} style={{ position: "relative", width: "100%", zIndex: 1 }} />
+                  </div>
+                </div>
+              ))}
+              <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8 }}>
+                <div style={{ width: 24, height: 24, borderRadius: 4, background: currentCol, flexShrink: 0, border: "1px solid rgba(255,255,255,0.1)" }} />
+                <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="この色をプリセットに保存" style={{ ...inputSt, marginBottom: 0, flex: 1, fontSize: 12, padding: "6px 10px" }} />
+                <button onClick={addPreset} style={{ padding: "6px 10px", background: "rgba(255,255,255,0.08)", border: "none", borderRadius: 6, color: "#e0ddd5", fontSize: 11, cursor: "pointer", fontFamily: "inherit", flexShrink: 0 }}>保存</button>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    function FontPicker({ value, onChange, previewText }) {
+      const [open, setOpen] = useState(false);
+      return (
+        <div style={{ marginBottom: 14 }}>
+          <button onClick={() => setOpen(o => !o)} style={{ width: "100%", padding: "10px 12px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: open ? "8px 8px 0 0" : 8, color: "#e0ddd5", fontSize: 14, outline: "none", cursor: "pointer", textAlign: "left", display: "flex", justifyContent: "space-between", alignItems: "center", fontFamily: value }}>
+            <span>{value}</span>
+            <span style={{ fontSize: 10, color: "#5a5550" }}>{open ? "▲" : "▼"}</span>
+          </button>
+          {open && (
+            <div style={{ background: "#18191f", border: "1px solid rgba(255,255,255,0.08)", borderTop: "none", borderRadius: "0 0 8px 8px", overflow: "hidden", maxHeight: 260, overflowY: "auto" }}>
+              {FONTS.map(f => (
+                <div key={f} onClick={() => { onChange(f); setOpen(false); }} style={{ padding: "10px 14px", cursor: "pointer", borderBottom: "1px solid rgba(255,255,255,0.04)", background: f === value ? "rgba(255,255,255,0.06)" : "transparent" }}>
+                  <div style={{ fontFamily: f, fontSize: 15, color: "#e0ddd5", marginBottom: 2 }}>{previewText || "サンプル / Sample"}</div>
+                  <div style={{ fontSize: 10, color: "#5a5550", fontFamily: "Consolas" }}>{f}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    function PriorityItem({ node, onTap, onEdit, onDelete }) {
+      const col = hsbToHsl(node.color.h, node.color.s, node.color.b);
+      return (
+        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", background: "rgba(255,255,255,0.03)", borderRadius: 8, borderLeft: `3px solid ${col}`, cursor: "pointer", transition: "background 0.15s" }}
+          onClick={() => onTap(node.id)}
+          onMouseEnter={e => e.currentTarget.style.background = "rgba(255,255,255,0.06)"}
+          onMouseLeave={e => e.currentTarget.style.background = "rgba(255,255,255,0.03)"}
+        >
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontFamily: node.font, fontSize: Math.min(node.size, 16), color: col, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{node.name}</div>
+            {node.memo && <div style={{ fontSize: 11, color: "#6a6560", lineHeight: 1.4, marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{node.memo}</div>}
+          </div>
+          <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
+            <button onClick={e => { e.stopPropagation(); onEdit(node.id); }} style={{ background: "none", border: "none", color: "#5a5550", fontSize: 11, cursor: "pointer", padding: "4px 6px", borderRadius: 4, fontFamily: "inherit" }}>編集</button>
+            <button onClick={e => { e.stopPropagation(); if (window.confirm("削除しますか？")) onDelete(node.id); }} style={{ background: "none", border: "none", color: "#5a4040", fontSize: 11, cursor: "pointer", padding: "4px 6px", borderRadius: 4, fontFamily: "inherit" }}>削除</button>
+          </div>
+        </div>
+      );
+    }
+
+    function MemoApp() {
+      const [nodes, setNodes] = useState(loadNodes);
+      const [curId, setCurId] = useState("root");
+      const [editId, setEditId] = useState(null);
+      const [form, setForm] = useState(null);
+      const [toast, setToast] = useState(null);
+      const timer = useRef(null);
+
+      const showToast = useCallback((msg) => { setToast(msg); setTimeout(() => setToast(null), 1400); }, []);
+      const persist = useCallback((data) => {
+        try { localStorage.setItem(KEY, JSON.stringify(data)); showToast("保存しました"); }
+        catch(e) { showToast("保存失敗"); }
+      }, [showToast]);
+      const update = useCallback((fn) => {
+        setNodes(prev => {
+          const next = fn(prev);
+          if (timer.current) clearTimeout(timer.current);
+          timer.current = setTimeout(() => persist(next), 600);
+          return next;
+        });
+      }, [persist]);
+
+      const getPath = () => { const p = []; let id = curId; while (id && nodes[id]) { p.unshift(nodes[id]); id = nodes[id].parentId; } return p; };
+      const addChild = (parentId) => {
+        const pid = parentId || curId; const nid = genId();
+        update(prev => ({ ...prev, [nid]: { id: nid, name: "新規ノード", color: { h: Math.floor(Math.random() * 360), s: 55, b: 80 }, font: "Georgia", size: 16, memo: "", children: [], parentId: pid }, [pid]: { ...prev[pid], children: [...prev[pid].children, nid] } }));
+      };
+      const delNode = (id) => {
+        if (id === "root") return;
+        update(prev => { const n = { ...prev }; const rm = (nid) => { (n[nid]?.children || []).forEach(rm); delete n[nid]; }; const pid = n[id]?.parentId; rm(id); if (pid && n[pid]) n[pid] = { ...n[pid], children: n[pid].children.filter(c => c !== id) }; return n; });
+        if (editId === id) { setEditId(null); setForm(null); }
+      };
+      const openEdit = (id) => { if (!nodes[id]) return; setEditId(id); setForm({ name: nodes[id].name, color: { ...nodes[id].color }, font: nodes[id].font, size: nodes[id].size, memo: nodes[id].memo }); };
+      const saveEdit = () => { if (!form || !editId) return; update(prev => ({ ...prev, [editId]: { ...prev[editId], ...form } })); setEditId(null); setForm(null); };
+      const findPriorityId = () => { if (!nodes.root) return null; return nodes.root.children.find(cid => nodes[cid] && nodes[cid].name === PRIORITY_NAME) || null; };
+
+      const cur = nodes[curId] || nodes.root;
+      if (!nodes[curId] && curId !== "root") { setCurId("root"); return null; }
+      const path = getPath();
+      const children = (cur.children || []).map(id => nodes[id]).filter(Boolean);
+      const isHome = curId === "root";
+      const priorityId = isHome ? findPriorityId() : null;
+      const priorityNode = priorityId ? nodes[priorityId] : null;
+      const priorityChildren = priorityNode ? (priorityNode.children || []).map(id => nodes[id]).filter(Boolean) : [];
+      const otherCards = isHome ? children.filter(nd => nd.id !== priorityId) : children;
+
+      return (
+        <div style={{ minHeight: "100vh", background: "#0f1117", color: "#e0ddd5", fontFamily: "Georgia, serif", position: "relative" }}>
+          <div style={{ position: "fixed", inset: 0, opacity: 0.025, pointerEvents: "none", backgroundImage: "radial-gradient(circle at 25% 45%, #ffffff 1px, transparent 1px), radial-gradient(circle at 75% 25%, #ffffff 1px, transparent 1px)", backgroundSize: "50px 50px, 80px 80px" }} />
+
+          {toast && <div style={{ position: "fixed", top: 16, left: "50%", transform: "translateX(-50%)", zIndex: 100, background: toast.includes("失敗") ? "#4a1c1c" : "#1a3328", padding: "7px 18px", borderRadius: 8, fontSize: 12, color: toast.includes("失敗") ? "#f0a0a0" : "#90e0b0", boxShadow: "0 4px 16px rgba(0,0,0,0.5)" }}>{toast}</div>}
+
+          <div style={{ padding: "14px 16px 0", position: "relative", zIndex: 2 }}>
+            <h1 style={{ margin: "0 0 10px", fontSize: 16, fontWeight: 400, letterSpacing: 2, color: "#8a8578", fontFamily: "Helvetica Neue, sans-serif" }}>MEMO</h1>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 3, fontSize: 13, marginBottom: 14, color: "#6a6560" }}>
+              {path.map((nd, i) => (
+                <span key={nd.id} style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+                  {i > 0 && <span style={{ color: "#3a3830" }}>›</span>}
+                  <span onClick={() => i < path.length - 1 && setCurId(nd.id)} style={{ cursor: i < path.length - 1 ? "pointer" : "default", color: i === path.length - 1 ? "#c8c0b0" : "#6a6560", borderBottom: i < path.length - 1 ? "1px dotted #3a3830" : "none" }}>{nd.name}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {cur.memo && curId !== "root" && <div style={{ margin: "0 16px 14px", padding: "10px 14px", background: "rgba(255,255,255,0.03)", borderRadius: 8, borderLeft: `3px solid ${hsbToHsl(cur.color.h, cur.color.s, cur.color.b)}`, fontSize: 13, lineHeight: 1.7, color: "#a09a90", whiteSpace: "pre-wrap" }}>{cur.memo}</div>}
+
+          <div style={{ padding: "0 16px 90px" }}>
+            {isHome && priorityNode && (
+              <div style={{ marginBottom: 20 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <div style={{ width: 3, height: 16, borderRadius: 2, background: hsbToHsl(priorityNode.color.h, priorityNode.color.s, priorityNode.color.b) }} />
+                    <span style={{ fontSize: 14, fontWeight: 600, color: hsbToHsl(priorityNode.color.h, priorityNode.color.s, priorityNode.color.b) }}>{priorityNode.name}</span>
+                    <span style={{ fontSize: 11, color: "#555" }}>{priorityChildren.length} 件</span>
+                  </div>
+                  <div style={{ display: "flex", gap: 4 }}>
+                    <button onClick={() => addChild(priorityId)} style={{ background: "none", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 5, color: "#6a6560", fontSize: 11, padding: "3px 8px", cursor: "pointer", fontFamily: "inherit" }}>＋ 追加</button>
+                    <button onClick={() => setCurId(priorityId)} style={{ background: "none", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 5, color: "#6a6560", fontSize: 11, padding: "3px 8px", cursor: "pointer", fontFamily: "inherit" }}>開く</button>
+                  </div>
+                </div>
+                {priorityChildren.length > 0
+                  ? <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>{priorityChildren.map(nd => <PriorityItem key={nd.id} node={nd} onTap={setCurId} onEdit={openEdit} onDelete={delNode} />)}</div>
+                  : <div style={{ padding: "14px", background: "rgba(255,255,255,0.02)", borderRadius: 8, border: "1px dashed rgba(255,255,255,0.06)", textAlign: "center", fontSize: 12, color: "#4a4a4a" }}>優先ノードは空です</div>
+                }
+              </div>
+            )}
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))", gap: 10 }}>
+              {otherCards.map(nd => {
+                const col = hsbToHsl(nd.color.h, nd.color.s, nd.color.b);
+                return (
+                  <div key={nd.id} style={{ background: "rgba(255,255,255,0.04)", borderRadius: 10, overflow: "hidden", border: "1px solid rgba(255,255,255,0.06)" }}>
+                    <div style={{ height: 4, background: col }} />
+                    <div onClick={() => setCurId(nd.id)} style={{ padding: "12px 10px 8px", cursor: "pointer" }}>
+                      <div style={{ fontFamily: nd.font, fontSize: Math.min(nd.size, 18), color: col, fontWeight: 600, marginBottom: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{nd.name}</div>
+                      {nd.memo && <div style={{ fontSize: 11, color: "#6a6560", lineHeight: 1.4, overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}>{nd.memo}</div>}
+                      <div style={{ fontSize: 10, color: "#444", marginTop: 5 }}>{nd.children.length > 0 ? `${nd.children.length} 件` : "空"}</div>
+                    </div>
+                    <div style={{ display: "flex", borderTop: "1px solid rgba(255,255,255,0.04)" }}>
+                      <button onClick={() => openEdit(nd.id)} style={{ flex: 1, background: "none", border: "none", color: "#5a5550", padding: "7px 0", fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>編集</button>
+                      <div style={{ width: 1, background: "rgba(255,255,255,0.04)" }} />
+                      <button onClick={() => { if (window.confirm("削除しますか？")) delNode(nd.id); }} style={{ flex: 1, background: "none", border: "none", color: "#5a4040", padding: "7px 0", fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>削除</button>
+                    </div>
+                  </div>
+                );
+              })}
+              <div onClick={() => addChild(curId)} style={{ background: "rgba(255,255,255,0.02)", borderRadius: 10, border: "1px dashed rgba(255,255,255,0.08)", minHeight: 90, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
+                <span style={{ fontSize: 22, color: "#3a3830" }}>＋</span>
+              </div>
+            </div>
+          </div>
+
+          {curId !== "root" && (
+            <button onClick={() => openEdit(curId)} style={{ position: "fixed", bottom: 18, right: 18, zIndex: 10, background: hsbToHsl(cur.color.h, cur.color.s, Math.max(cur.color.b - 15, 30)), border: "none", color: "#fff", width: 44, height: 44, borderRadius: "50%", fontSize: 17, cursor: "pointer", boxShadow: `0 4px 16px ${hsbToHsl(cur.color.h, cur.color.s, cur.color.b)}44`, display: "flex", alignItems: "center", justifyContent: "center" }}>✎</button>
+          )}
+
+          {editId !== null && form !== null && (
+            <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.65)", backdropFilter: "blur(3px)", zIndex: 50, display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }} onClick={() => { setEditId(null); setForm(null); }}>
+              <div onClick={e => e.stopPropagation()} style={{ background: "#18191f", borderRadius: 12, width: "100%", maxWidth: 420, maxHeight: "88vh", overflowY: "auto", border: "1px solid rgba(255,255,255,0.08)" }}>
+                <div style={{ padding: "20px 16px", borderBottom: "1px solid rgba(255,255,255,0.06)", background: `linear-gradient(135deg, ${hsbToHsl(form.color.h, form.color.s, Math.max(form.color.b * 0.15, 5))} 0%, #18191f 100%)`, borderRadius: "12px 12px 0 0" }}>
+                  <div style={{ fontSize: 10, color: "#6a6560", marginBottom: 6, fontFamily: "Consolas, monospace", letterSpacing: 1 }}>PREVIEW</div>
+                  <div style={{ fontFamily: form.font, fontSize: form.size, color: hsbToHsl(form.color.h, form.color.s, form.color.b), fontWeight: 600, wordBreak: "break-word" }}>{form.name || "（名前未設定）"}</div>
+                  {form.memo && <div style={{ fontFamily: form.font, fontSize: Math.max(form.size - 3, 11), color: "#a09a90", lineHeight: 1.7, marginTop: 8, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{form.memo}</div>}
+                </div>
+                <div style={{ padding: "14px 16px 18px" }}>
+                  <label style={labelSt}>名前</label>
+                  <input value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} style={inputSt} />
+
+                  <label style={labelSt}>色</label>
+                  <ColorPicker color={form.color} onChange={c => setForm(p => ({ ...p, color: c }))} />
+
+                  <label style={labelSt}>フォント</label>
+                  <FontPicker value={form.font} onChange={f => setForm(p => ({ ...p, font: f }))} previewText={form.name || "サンプル"} />
+
+                  <label style={labelSt}>サイズ: {form.size}px</label>
+                  <input type="range" min={10} max={36} value={form.size} onChange={e => setForm(p => ({ ...p, size: +e.target.value }))} style={{ width: "100%", marginBottom: 14 }} />
+
+                  <label style={labelSt}>メモ</label>
+                  <textarea value={form.memo} onChange={e => setForm(p => ({ ...p, memo: e.target.value }))} rows={4} style={{ ...inputSt, resize: "vertical", lineHeight: 1.7 }} />
+
+                  <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                    <button onClick={() => { setEditId(null); setForm(null); }} style={{ flex: 1, padding: "10px 0", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 8, color: "#8a8578", fontSize: 14, cursor: "pointer", fontFamily: "inherit" }}>キャンセル</button>
+                    <button onClick={saveEdit} style={{ flex: 1, padding: "10px 0", background: hsbToHsl(form.color.h, form.color.s, Math.max(form.color.b - 10, 30)), border: "none", borderRadius: 8, color: "#fff", fontSize: 14, cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>保存</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<MemoApp />);
+  </script>
+</body>
+</html>
